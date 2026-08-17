@@ -1,6 +1,6 @@
 {
-  "name": "Local Chess",
-  "short_name": "Chess",
+  "name": "chess na bulok",
+  "short_name": "bulok to",
   "description": "Local chess with 2-player, bot, Pro Bot, and Chaos mode.",
   "start_url": "./index.html",
   "scope": "./",
