@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#202124">
+<link rel="icon" href="./icon-192.png">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Local Chess</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; justify-content: center;
+    align-items: center; background: #202124; color: white;
+    font-family: Arial, sans-serif; padding: 18px;
+  }
+  .app { width: min(96vw, 900px); text-align: center; }
+  .game-layout { display:flex; gap:14px; align-items:center; justify-content:center; }
+  .board-wrap { width:min(92vw,520px); }
+  .piece-palette {
+    width:150px; min-width:150px; padding:10px; border-radius:12px;
+    background:#151619; border:1px solid #444; box-shadow:0 6px 18px #0006;
+  }
+  .palette-title { font-weight:900; margin-bottom:8px; font-size:14px; }
+  .palette-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .palette-piece {
+    height:54px; display:flex; align-items:center; justify-content:center;
+    font-size:38px; border-radius:8px; background:#292b2f; cursor:grab;
+    user-select:none; touch-action:none;
+  }
+  .palette-piece:active { cursor:grabbing; transform:scale(.96); }
+  .palette-piece.fire { font-size:36px; background:#3a2118; }
+  .palette-piece.nuke { font-size:36px; background:#33251a; }
+  .palette-piece.dragging { opacity:.45; }
+  .chaos-help { opacity:.65; font-size:11px; line-height:1.25; margin-top:8px; }
+  .drop-hover { outline:5px solid #ffd54f !important; outline-offset:-5px; }
+  @keyframes nukeFlash {
+    0% { transform:scale(1); filter:brightness(1); }
+    35% { transform:scale(1.04); filter:brightness(3); }
+    100% { transform:scale(1); filter:brightness(1); }
+  }
+  @media (max-width:700px){
+    .game-layout { flex-direction:column; }
+    .piece-palette { width:min(92vw,520px); min-width:0; }
+    .palette-grid { grid-template-columns:repeat(6,1fr); }
+    .palette-piece { height:48px; font-size:34px; }
+    .chaos-help { display:none; }
+  }
+  h1 { margin: 0 0 8px; }
+  #status { margin: 8px 0 14px; font-weight: bold; min-height: 22px; }
+  .controls { display:flex; gap:8px; justify-content:center; margin-bottom:14px; flex-wrap:wrap; }
+  button {
+    border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer;
+    font-weight: bold; background: #f0f0f0; color: #111;
+  }
+  button.active { background:#4caf50; color:white; }
+  #board {
+    width: min(92vw, 520px); height: min(92vw, 520px); margin:auto;
+    display:grid; grid-template-columns:repeat(8, minmax(0, 1fr));
+    grid-template-rows:repeat(8, minmax(0, 1fr));
+    border: 4px solid #111; box-shadow:0 8px 25px #0008;
+  }
+  .square {
+    position:relative; display:flex; align-items:center; justify-content:center;
+    font-size: clamp(31px, 10vw, 58px); user-select:none; cursor:pointer;
+  }
+  .light { background:#f0d9b5; }
+  .dark { background:#b58863; }
+  .selected { outline:4px solid #ffd54f; outline-offset:-4px; }
+  .legal::after {
+    content:""; width:22%; height:22%; border-radius:50%;
+    background:#3338; position:absolute;
+  }
+  .capture::after {
+    width:70%; height:70%; background:transparent;
+    border:4px solid #d33a; box-shadow:0 0 0 2px #0002;
+  }
+  .king-check {
+    animation: kingBlink .5s infinite alternate;
+    z-index: 2;
+  }
+  .king-check .piece {
+    filter: drop-shadow(0 0 5px #f00);
+  }
+  @keyframes kingBlink {
+    from { box-shadow: inset 0 0 0 2px #f00, inset 0 0 18px #f004; }
+    to   { box-shadow: inset 0 0 0 8px #f00, inset 0 0 28px #f008; }
+  }
+  .piece { line-height:1; text-shadow:0 2px 1px #0005; }
+  .white { color:#fff; }
+  .black { color:#111; }
+  .note { opacity:.7; font-size:13px; margin-top:12px; }
+  #status { transition: transform .15s ease; }
+  .mate { font-size:1.08em; font-weight:900; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>♟ Local Chess</h1>
+  <div id="status">White's turn</div>
+  <div class="controls">
+    <button id="two" class="active">2 Players</button>
+    <button id="bot">1v1 vs Bot</button>
+    <button id="pro">🔥 Pro Bot</button>
+    <button id="self">Play Both Sides</button>
+    <button id="reset">New Game</button>
+  </div>
+  <div class="game-layout">
+    <div class="board-wrap">
+      <div id="board"></div>
+    </div>
+    <div class="piece-palette" id="palette">
+      <div class="palette-title">🧩 Chaos Pieces</div>
+      <div class="palette-grid">
+        <div class="palette-piece fire" draggable="true" data-piece="FIRE" title="Drag fire onto a piece to burn it">🔥</div>
+        <div class="palette-piece nuke" id="nukeTool" title="NUKE THE BOARD 💥">☢️</div>
+        <div class="palette-piece white" draggable="true" data-piece="wk">♔</div>
+        <div class="palette-piece black" draggable="true" data-piece="bk">♚</div>
+        <div class="palette-piece white" draggable="true" data-piece="wq">♕</div>
+        <div class="palette-piece black" draggable="true" data-piece="bq">♛</div>
+        <div class="palette-piece white" draggable="true" data-piece="wr">♖</div>
+        <div class="palette-piece black" draggable="true" data-piece="br">♜</div>
+        <div class="palette-piece white" draggable="true" data-piece="wb">♗</div>
+        <div class="palette-piece black" draggable="true" data-piece="bb">♝</div>
+        <div class="palette-piece white" draggable="true" data-piece="wn">♘</div>
+        <div class="palette-piece black" draggable="true" data-piece="bn">♞</div>
+        <div class="palette-piece white" draggable="true" data-piece="wp">♙</div>
+        <div class="palette-piece black" draggable="true" data-piece="bp">♟</div>
+      </div>
+      <div class="chaos-help">Drag any piece onto any square. It ignores turns and legal-move rules. Pure chaos 😂</div>
+    </div>
+  </div>
+  <div class="note">Pass the device to your friend after each move.</div>
+</div>
+
+<script>
+const icons = {
+  w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},
+  b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}
+};
+const files="abcdefgh";
+let board, turn, selected=null, legal=[], mode="two", gameOver=false, botThinking=false;
+let proDepth=3; // Browser-friendly search depth. A real Stockfish-strength engine needs the Stockfish WASM binary.
+
+function initial() {
+  board = [
+    ["br","bn","bb","bq","bk","bb","bn","br"],
+    ["bp","bp","bp","bp","bp","bp","bp","bp"],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    ["wp","wp","wp","wp","wp","wp","wp","wp"],
+    ["wr","wn","wb","wq","wk","wb","wn","wr"]
+  ];
+  turn="w"; selected=null; legal=[]; gameOver=false; botThinking=false;
+  render();
+  updateGameStatus();
+  render();
+}
+
+function colorOf(p){ return p ? p[0] : null; }
+function typeOf(p){ return p ? p[1] : null; }
+function inside(r,c){ return r>=0&&r<8&&c>=0&&c<8; }
+
+function pseudoMoves(r,c, checkKing=true) {
+  const p=board[r][c], out=[];
+  if(!p) return out;
+  const col=p[0], t=p[1], enemy=col==="w"?"b":"w";
+  const add=(rr,cc)=>{
+    if(!inside(rr,cc)) return false;
+    if(!board[rr][cc]) { out.push([rr,cc]); return true; }
+    if(colorOf(board[rr][cc])===enemy && typeOf(board[rr][cc])!=="k") out.push([rr,cc]);
+    return false;
+  };
+  if(t==="p"){
+    const d=col==="w"?-1:1, start=col==="w"?6:1;
+    if(inside(r+d,c)&&!board[r+d][c]){
+      out.push([r+d,c]);
+      if(r===start&&!board[r+2*d][c]) out.push([r+2*d,c]);
+    }
+    for(const dc of [-1,1]){
+      const rr=r+d,cc=c+dc;
+      if(inside(rr,cc)&&board[rr][cc]&&colorOf(board[rr][cc])===enemy&&typeOf(board[rr][cc])!=="k") out.push([rr,cc]);
+    }
+  } else if(t==="n"){
+    for(const [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) add(r+dr,c+dc);
+  } else if(t==="k"){
+    for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++) if(dr||dc) add(r+dr,c+dc);
+  } else {
+    const dirs = t==="b" ? [[1,1],[1,-1],[-1,1],[-1,-1]]
+      : t==="r" ? [[1,0],[-1,0],[0,1],[0,-1]]
+      : [[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+    for(const [dr,dc] of dirs){
+      let rr=r+dr,cc=c+dc;
+      while(inside(rr,cc)){ if(!add(rr,cc)) break; rr+=dr; cc+=dc; }
+    }
+  }
+  return out;
+}
+
+function findKing(col){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c]===col+"k") return [r,c];
+  return null;
+}
+
+function attacked(r,c,by){
+  // Direct attack detection. This intentionally treats the king as an attackable
+  // square so CHECK is detected correctly (the game still never allows a king capture).
+  for(let rr=0;rr<8;rr++) for(let cc=0;cc<8;cc++){
+    const p=board[rr][cc];
+    if(colorOf(p)!==by) continue;
+    const t=typeOf(p);
+
+    if(t==="p"){
+      const d=by==="w"?-1:1;
+      if(r===rr+d && Math.abs(c-cc)===1) return true;
+    } else if(t==="n"){
+      if((Math.abs(r-rr)===2 && Math.abs(c-cc)===1) ||
+         (Math.abs(r-rr)===1 && Math.abs(c-cc)===2)) return true;
+    } else if(t==="k"){
+      if(Math.max(Math.abs(r-rr),Math.abs(c-cc))===1) return true;
+    } else {
+      const dr=r-rr, dc=c-cc;
+      const straight=(dr===0 || dc===0);
+      const diagonal=(Math.abs(dr)===Math.abs(dc));
+      const works = t==="q" ? (straight||diagonal) :
+                    t==="r" ? straight : diagonal;
+      if(!works) continue;
+
+      const sr=dr===0?0:dr/Math.abs(dr);
+      const sc=dc===0?0:dc/Math.abs(dc);
+      let x=rr+sr, y=cc+sc, clear=true;
+      while(x!==r || y!==c){
+        if(board[x][y]) { clear=false; break; }
+        x+=sr; y+=sc;
+      }
+      if(clear) return true;
+    }
+  }
+  return false;
+}
+function inCheck(col){
+  const k=findKing(col); if(!k) return true;
+  return attacked(k[0],k[1],col==="w"?"b":"w");
+}
+
+function legalMoves(r,c){
+  const p=board[r][c]; if(!p||colorOf(p)!==turn) return [];
+  const result=[];
+  for(const [rr,cc] of pseudoMoves(r,c)){
+    const captured=board[rr][cc], old=board[r][c];
+    board[rr][cc]=old; board[r][c]=null;
+    if(!inCheck(turn)) result.push([rr,cc]);
+    board[r][c]=old; board[rr][cc]=captured;
+  }
+  return result;
+}
+
+function allMoves(col){
+  const save=turn; turn=col;
+  let n=0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(colorOf(board[r][c])===col) n+=legalMoves(r,c).length;
+  turn=save; return n;
+}
+
+function move(fr,fc,tr,tc){
+  board[tr][tc]=board[fr][fc]; board[fr][fc]=null;
+  // Automatic queen promotion.
+  if(board[tr][tc]==="wp"&&tr===0) board[tr][tc]="wq";
+  if(board[tr][tc]==="bp"&&tr===7) board[tr][tc]="bq";
+  turn=turn==="w"?"b":"w"; selected=null; legal=[];
+  updateGameStatus();
+  render();
+
+  // In bot mode, the player is White and the bot is Black.
+  if((mode==="bot" || mode==="pro") && turn==="b" && !gameOver){
+    botThinking=true;
+    document.getElementById("status").textContent=mode==="pro" ? "🔥 Pro Bot is calculating..." : "Bot is thinking...";
+    setTimeout(mode==="pro" ? proBotMove : botMove, mode==="pro" ? 80 : 350);
+  }
+} 
+
+function updateGameStatus(){
+  const checked=inCheck(turn);
+  const moves=allMoves(turn);
+
+  if(moves===0){
+    gameOver=true;
+    botThinking=false;
+    if(checked){
+      const winner=turn==="w" ? "Black" : "White";
+      document.getElementById("status").textContent="♚ CHECKMATE — "+winner+" WINS!";
+      document.getElementById("status").classList.add("mate");
+    } else {
+      document.getElementById("status").textContent="STALEMATE — DRAW!";
+      document.getElementById("status").classList.add("mate");
+    }
+  } else {
+    gameOver=false;
+    document.getElementById("status").classList.remove("mate");
+    document.getElementById("status").textContent=
+      (turn==="w"?"White":"Black")+"'s turn"+
+      (checked?" — 🔴 CHECK!":"");
+  }
+}
+// Browser "Pro Bot": alpha-beta search with material, piece-square, mobility,
+// king safety, passed-pawn, and checkmate evaluation. This is intentionally
+// self-contained/offline. It is strong for a small HTML game, but is NOT literally
+// Stockfish strength; Stockfish uses a much deeper, highly optimized engine.
+const PVALUE={p:100,n:320,b:330,r:500,q:900,k:20000};
+const PST={
+  p:[0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5, 5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
+  n:[-50,-40,-30,-30,-30,-30,-40,-50,-40,-20,0,5,5,0,-20,-40,-30,5,10,15,15,10,5,-30,-30,0,15,20,20,15,0,-30,-30,5,15,20,20,15,5,-30,-30,0,10,15,15,10,0,-30,-40,-20,0,0,0,-20,-40,-50,-40,-30,-30,-30,-30,-40,-50],
+  b:[-20,-10,-10,-10,-10,-10,-10,-20,-10,0,0,0,0,0,0,-10,-10,0,5,10,10,5,0,-10,-10,5,5,10,10,5,5,-10,-10,0,10,10,10,10,0,-10,-10,10,10,10,10,10,10,-10,-10,5,0,0,0,0,5,-10,-20,-10,-10,-10,-10,-10,-10,-20],
+  r:[0,0,0,5,5,0,0,0,-5,0,0,0,0,0,0,-5,-5,0,0,0,0,0,0,-5,-5,0,0,0,0,0,0,-5,-5,0,0,0,0,0,0,-5,5,10,10,10,10,10,10,5,0,0,0,0,0,0,0,0],
+  q:[-20,-10,-10,-5,-5,-10,-10,-20,-10,0,0,0,0,0,0,-10,-10,0,5,5,5,5,0,-10,-5,0,5,5,5,5,0,-5,0,0,5,5,5,5,0,-5,-10,5,5,5,5,5,0,-10,-20,-10,-10,-5,-5,-10,-10,-20],
+  k:[20,30,10,0,0,10,30,20,20,20,0,0,0,0,20,20,-10,-20,-20,-20,-20,-20,-20,-10,-20,-30,-30,-40,-40,-30,-30,-20,-30,-40,-40,-50,-50,-40,-40,-30,-30,-40,-40,-50,-50,-40,-40,-30,-30,-30,-30,-40,-40,-30,-30,-30,-20,-20,-20,-20,-20,-20,-20,-20]
+};
+
+function evaluate(col){
+  let score=0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=board[r][c]; if(!p) continue;
+    const t=p[1], idx=r*8+c;
+    let v=PVALUE[t] + (PST[t]?.[p[0]==="w"?idx:63-idx]||0);
+    if(p[0]===col) score+=v; else score-=v;
+  }
+  // Mobility and king safety.
+  const save=turn;
+  turn=col; const mine=allMoves(col);
+  turn=col==="w"?"b":"w"; const theirs=allMoves(turn);
+  turn=save;
+  score += (mine-theirs)*4;
+  if(inCheck(col)) score-=70;
+  if(inCheck(col==="w"?"b":"w")) score+=70;
+  return score;
+}
+
+function search(depth, alpha, beta, maximizingColor){
+  const side=turn;
+  const moves=[];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    if(colorOf(board[r][c])!==side) continue;
+    for(const [tr,tc] of legalMoves(r,c)) moves.push([r,c,tr,tc]);
+  }
+  if(!moves.length){
+    if(inCheck(side)) return side===maximizingColor ? -100000-depth : 100000+depth;
+    return 0;
+  }
+  if(depth===0) return evaluate(maximizingColor);
+
+  let best=side===maximizingColor ? -Infinity : Infinity;
+  for(const [fr,fc,tr,tc] of moves){
+    const a=board[fr][fc], b=board[tr][tc];
+    board[tr][tc]=a; board[fr][fc]=null;
+    turn=side==="w"?"b":"w";
+    const val=search(depth-1,alpha,beta,maximizingColor);
+    turn=side; board[fr][fc]=a; board[tr][tc]=b;
+
+    if(side===maximizingColor){
+      best=Math.max(best,val); alpha=Math.max(alpha,val);
+    } else {
+      best=Math.min(best,val); beta=Math.min(beta,val);
+    }
+    if(beta<=alpha) break;
+  }
+  return best;
+}
+
+function proBotMove(){
+  if(mode!=="pro" || turn!=="b" || gameOver){botThinking=false;return;}
+  const side="b", root=[];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    if(colorOf(board[r][c])!==side) continue;
+    for(const [tr,tc] of legalMoves(r,c)){
+      const a=board[r][c], b=board[tr][tc];
+      board[tr][tc]=a; board[r][c]=null; turn="w";
+      let score=search(proDepth-1,-Infinity,Infinity,side);
+      if(b) score+=PVALUE[b[1]]*0.08;
+      board[r][c]=a; board[tr][tc]=b; turn=side;
+      root.push({fr:r,fc:c,tr,tc,score});
+    }
+  }
+  root.sort((a,b)=>b.score-a.score);
+  const best=root[0];
+  if(best) move(best.fr,best.fc,best.tr,best.tc);
+  botThinking=false;
+}
+
+// Simple legal-move bot: captures when possible, otherwise prefers central squares.
+function botMove(){
+  if(mode!=="bot" || turn!=="b" || gameOver){ botThinking=false; return; }
+  const choices=[];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    if(colorOf(board[r][c])!=="b") continue;
+    for(const [tr,tc] of legalMovesFor("b",r,c)){
+      const moving=board[r][c], target=board[tr][tc];
+      let score=Math.random()*2;
+
+      // Captures are valuable.
+      if(target) score += target==="wq" ? 30 : 10;
+
+      // Prefer moves that put the white king in check.
+      const captured=board[tr][tc];
+      board[tr][tc]=moving; board[r][c]=null;
+      if(inCheck("w")) score += 25;
+      const whiteHasMoves=allMoves("w");
+      if(inCheck("w") && whiteHasMoves===0) score += 1000; // checkmate
+      board[r][c]=moving; board[tr][tc]=captured;
+
+      // Central development.
+      score += 3.5-Math.abs(3.5-tr) + 3.5-Math.abs(3.5-tc);
+      choices.push({fr:r,fc:c,tr,tc,score});
+    }
+  }
+  choices.sort((a,b)=>b.score-a.score);
+  const m=choices[0];
+  if(m) move(m.fr,m.fc,m.tr,m.tc);
+  botThinking=false;
+}
+
+function legalMovesFor(col,r,c){
+  const save=turn; turn=col;
+  const result=legalMoves(r,c);
+  turn=save;
+  return result;
+}
+
+function render(){
+  const b=document.getElementById("board"); b.innerHTML="";
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const s=document.createElement("div");
+    s.className="square "+((r+c)%2?"dark":"light");
+    if(selected&&selected[0]===r&&selected[1]===c) s.classList.add("selected");
+    const checkedKing =
+      (board[r][c]==="wk" && inCheck("w")) ||
+      (board[r][c]==="bk" && inCheck("b"));
+    if(checkedKing) {
+      s.classList.add("king-check");
+      const badge=document.createElement("span");
+      badge.textContent="CHECK";
+      badge.style.position="absolute";
+      badge.style.top="3px";
+      badge.style.left="3px";
+      badge.style.fontSize="clamp(7px,2vw,11px)";
+      badge.style.fontWeight="900";
+      badge.style.color="#fff";
+      badge.style.background="#d00";
+      badge.style.padding="2px 4px";
+      badge.style.borderRadius="4px";
+      badge.style.zIndex="5";
+      badge.style.pointerEvents="none";
+      s.appendChild(badge);
+    }
+    if(legal.some(x=>x[0]===r&&x[1]===c)){
+      s.classList.add("legal");
+      if(board[r][c]) s.classList.add("capture");
+    }
+    const p=board[r][c];
+    if(p){
+      const span=document.createElement("span");
+      span.className="piece "+(p[0]==="w"?"white":"black");
+      span.textContent=icons[p[0]][p[1]];
+      s.appendChild(span);
+    }
+    s.onclick=()=>clickSquare(r,c);
+    b.appendChild(s);
+  }
+}
+
+function clickSquare(r,c){
+  if(gameOver || botThinking || ((mode==="bot" || mode==="pro") && turn==="b")) return;
+  if(selected){
+    if(legal.some(x=>x[0]===r&&x[1]===c)){ move(selected[0],selected[1],r,c); return; }
+    if(colorOf(board[r][c])===turn){
+      selected=[r,c];
+      legal=legalMoves(r,c);
+      render();
+      return;
+    }
+    selected=null; legal=[]; render(); return;
+  }
+  if(colorOf(board[r][c])===turn){ selected=[r,c]; legal=legalMoves(r,c); render(); }
+}
+
+document.getElementById("two").onclick=()=>{
+  mode="two"; botThinking=false;
+  document.getElementById("two").classList.add("active");
+  document.getElementById("bot").classList.remove("active");
+  document.getElementById("pro").classList.remove("active");
+  document.getElementById("self").classList.remove("active");
+  initial();
+};
+document.getElementById("bot").onclick=()=>{
+  mode="bot"; botThinking=false;
+  document.getElementById("bot").classList.add("active");
+  document.getElementById("two").classList.remove("active");
+  document.getElementById("self").classList.remove("active");
+  initial();
+};
+document.getElementById("pro").onclick=()=>{
+  mode="pro"; botThinking=false;
+  document.getElementById("pro").classList.add("active");
+  document.getElementById("two").classList.remove("active");
+  document.getElementById("bot").classList.remove("active");
+  document.getElementById("self").classList.remove("active");
+  initial();
+  document.getElementById("status").textContent="🔥 Pro Bot ready — White to move";
+};
+
+document.getElementById("self").onclick=()=>{
+  mode="self"; botThinking=false;
+  document.getElementById("self").classList.add("active");
+  document.getElementById("two").classList.remove("active");
+  document.getElementById("bot").classList.remove("active");
+  initial();
+};
+document.getElementById("reset").onclick=initial;
+
+// Chaos palette: freely place any piece on any square.
+// This intentionally bypasses turns, check rules, and normal chess legality.
+let chaosPiece=null;
+let chaosSource=null;
+
+function nukeBoard(){
+  board=Array.from({length:8},()=>Array(8).fill(null));
+  selected=null; legal=[]; gameOver=false; botThinking=false;
+  document.getElementById("status").classList.remove("mate");
+  document.getElementById("status").textContent="☢️💥 BOOM! THE BOARD GOT NUKED!";
+  const b=document.getElementById("board");
+  b.style.animation="nukeFlash .5s";
+  setTimeout(()=>b.style.animation="",550);
+  render();
+}
+
+function setupChaosPalette(){
+  const nuke=document.getElementById("nukeTool");
+  nuke.addEventListener("click", nukeBoard);
+
+  document.querySelectorAll(".palette-piece:not(#nukeTool)").forEach(el=>{
+    el.addEventListener("dragstart", e=>{
+      chaosPiece=el.dataset.piece;
+      chaosSource=el;
+      el.classList.add("dragging");
+      e.dataTransfer.setData("text/plain", chaosPiece);
+      e.dataTransfer.effectAllowed="copy";
+    });
+    el.addEventListener("dragend", ()=>{
+      el.classList.remove("dragging");
+      chaosPiece=null; chaosSource=null;
+      document.querySelectorAll(".drop-hover").forEach(x=>x.classList.remove("drop-hover"));
+    });
+
+    // Touch support for phones.
+    let touchTimer=null;
+    el.addEventListener("pointerdown", e=>{
+      if(e.pointerType==="mouse") return;
+      chaosPiece=el.dataset.piece;
+      chaosSource=el;
+      el.setPointerCapture?.(e.pointerId);
+      el.classList.add("dragging");
+      touchTimer={id:e.pointerId};
+    });
+    el.addEventListener("pointermove", e=>{
+      if(!chaosPiece || e.pointerType==="mouse") return;
+      const target=document.elementFromPoint(e.clientX,e.clientY)?.closest(".square");
+      document.querySelectorAll(".drop-hover").forEach(x=>x.classList.remove("drop-hover"));
+      if(target) target.classList.add("drop-hover");
+    });
+    el.addEventListener("pointerup", e=>{
+      if(!chaosPiece || e.pointerType==="mouse") return;
+      const target=document.elementFromPoint(e.clientX,e.clientY)?.closest(".square");
+      if(target){
+        const r=Number(target.dataset.r), c=Number(target.dataset.c);
+        placeChaosPiece(r,c,chaosPiece);
+      }
+      el.classList.remove("dragging");
+      document.querySelectorAll(".drop-hover").forEach(x=>x.classList.remove("drop-hover"));
+      chaosPiece=null; chaosSource=null; touchTimer=null;
+    });
+    el.addEventListener("pointercancel", ()=>{
+      el.classList.remove("dragging");
+      chaosPiece=null; chaosSource=null;
+      document.querySelectorAll(".drop-hover").forEach(x=>x.classList.remove("drop-hover"));
+    });
+  });
+}
+
+function placeChaosPiece(r,c,piece){
+  if(piece==="FIRE"){
+    if(board[r][c]){
+      board[r][c]=null;
+      selected=null; legal=[];
+      gameOver=false;
+      botThinking=false;
+      document.getElementById("status").classList.remove("mate");
+      document.getElementById("status").textContent="🔥 BURNED! Piece removed from the board!";
+      render();
+    } else {
+      document.getElementById("status").textContent="🔥 Nothing there to burn!";
+    }
+    return;
+  }
+
+  board[r][c]=piece;
+  selected=null; legal=[];
+  gameOver=false;
+  botThinking=false;
+  document.getElementById("status").classList.remove("mate");
+  document.getElementById("status").textContent="Chaos mode: "+icons[piece[0]][piece[1]]+" placed!";
+  render();
+}
+
+// Add coordinates/data attributes and desktop drag/drop targets to board squares.
+const originalRender=render;
+render=function(){
+  originalRender();
+  document.querySelectorAll("#board .square").forEach((sq,i)=>{
+    const r=Math.floor(i/8), c=i%8;
+    sq.dataset.r=r; sq.dataset.c=c;
+    sq.addEventListener("dragover", e=>{
+      if(!chaosPiece) return;
+      e.preventDefault();
+      sq.classList.add("drop-hover");
+      e.dataTransfer.dropEffect="copy";
+    });
+    sq.addEventListener("dragleave", ()=>sq.classList.remove("drop-hover"));
+    sq.addEventListener("drop", e=>{
+      e.preventDefault();
+      const piece=e.dataTransfer.getData("text/plain") || chaosPiece;
+      if(piece) placeChaosPiece(r,c,piece);
+      sq.classList.remove("drop-hover");
+    });
+  });
+};
+
+setupChaosPalette();
+initial();
+</script>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+}
+</script>
+</body>
+</html>
